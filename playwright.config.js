@@ -1,19 +1,35 @@
-module.exports = {
-  testDir: './tests/systems',
-  timeout: 30000,
+const { defineConfig } = require("@playwright/test");
+const port = 4678;
+const deployed = process.env.CHECK_DEPLOYMENT === "true";
+const baseURL = deployed
+  ? "https://campus-exchange-4323b.web.app/"
+  : "http://127.0.0.1:" + port + (process.env.EXCHANGE_BASE_PATH || "") + "/";
+module.exports = defineConfig({
+  testDir: "./tests/systems",
+  webServer: deployed
+    ? undefined
+    : {
+        command: "node scripts/serve.cjs",
+        env: { PORT: String(port) },
+        url: baseURL,
+      },
+  workers: 2,
+  timeout: 18000,
   use: {
-    baseURL: 'http://localhost:3000',
-    headless: false, // See the browser
-    trace: 'on-first-retry',
-    screenshot: 'only-on-failure'
+    baseURL,
+    channel: process.env.CI ? undefined : "chrome",
+    screenshot: "only-on-failure",
+    trace: "retain-on-failure",
   },
   projects: [
+    { name: "desktop", use: { viewport: { width: 1440, height: 950 } } },
     {
-      name: 'chromium',
-      use: { 
-        ...require('@playwright/test').devices['Desktop Chrome'],
-        viewport: { width: 1280, height: 720 }
-      }
-    }
-  ]
-};
+      name: "phone",
+      use: {
+        viewport: { width: 375, height: 810 },
+        isMobile: true,
+        hasTouch: true,
+      },
+    },
+  ],
+});

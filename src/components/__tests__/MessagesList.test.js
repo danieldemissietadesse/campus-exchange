@@ -1,76 +1,32 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import MessagesList from '@/components/MessagesList'
-
-jest.mock('@/lib/api', () => ({
-  markMessageAsRead: jest.fn()
-}))
-
-const currentUserId = 'current-user-id'
-
-const mockMessages = [
-  {
-    id: 'msg-1',
-    senderId: 'sender-1',
-    recipientId: 'current-user-id',
-    senderEmail: 'sender1@wit.edu',
-    listingTitle: 'Calculus Textbook',
-    message: 'Hi, is this textbook still available?',
-    read: false,
-    createdAt: { seconds: Date.now() / 1000 - 3600 }
-  },
-  {
-    id: 'msg-2',
-    senderId: 'sender-2',
-    recipientId: 'current-user-id',
-    senderEmail: 'sender2@wit.edu',
-    listingTitle: 'Gaming Laptop',
-    message: 'What is the condition of the laptop?',
-    read: true,
-    createdAt: { seconds: Date.now() / 1000 - 86400 }
-  }
-]
-
-describe('MessagesList', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
-  })
-
-  test('renders messages list header', () => {
-    render(<MessagesList messages={mockMessages} currentUserId={currentUserId} />)
-
-    expect(screen.getByText('💬 My Messages')).toBeInTheDocument()
-  })
-
-  test('displays received messages count', () => {
-    render(<MessagesList messages={mockMessages} currentUserId={currentUserId} />)
-
-    expect(screen.getByText('📥 Received (2)')).toBeInTheDocument()
-  })
-
-  test('shows NEW badge for unread messages', () => {
-    render(<MessagesList messages={mockMessages} currentUserId={currentUserId} />)
-
-    const newBadges = screen.getAllByText('NEW')
-    expect(newBadges).toHaveLength(1)
-  })
-
-  test('marks message as read when clicked', async () => {
-    const { markMessageAsRead } = require('@/lib/api')
-    markMessageAsRead.mockResolvedValue()
-
-    const user = userEvent.setup()
-    render(<MessagesList messages={mockMessages} currentUserId={currentUserId} />)
-
-    const unreadMessage = screen.getByText('Hi, is this textbook still available?').closest('div').parentElement
-    await user.click(unreadMessage)
-
-    expect(markMessageAsRead).toHaveBeenCalledWith('msg-1')
-  })
-
-  test('shows empty state when no messages', () => {
-    render(<MessagesList messages={[]} currentUserId={currentUserId} />)
-
-    expect(screen.getByText('No messages yet')).toBeInTheDocument()
-  })
-})
+import { render, screen, fireEvent } from "@testing-library/react";
+import { initialState, people, apply } from "@/lib/demo";
+import { threads } from "@/lib/market";
+import MessagesList from "../MessagesList";
+const { messages } = apply(
+  initialState(),
+  people[0],
+  { type: "message", recipient: "eli", body: "Hi", item: "lamp" },
+  "first",
+);
+test("explains the empty inbox", () => {
+  render(<MessagesList groups={[]} />);
+  expect(screen.getByText("Inbox")).toBeVisible();
+  expect(screen.getByText(/No messages yet/)).toBeVisible();
+});
+test("recipient sees unread count and sender name", () => {
+  render(<MessagesList groups={threads(messages, "eli")} />);
+  expect(screen.getByText("1 new")).toBeVisible();
+  expect(screen.getByText(/Nora Chen/)).toBeVisible();
+});
+test("sender sees the conversation without a badge", () => {
+  render(<MessagesList groups={threads(messages, "nora")} />);
+  expect(screen.getByText("1 conversation")).toBeVisible();
+  expect(screen.queryByText("1 new")).toBeNull();
+});
+test("opens the selected conversation", () => {
+  const groups = threads(messages, "eli"),
+    onSelect = jest.fn();
+  render(<MessagesList groups={groups} onSelect={onSelect} />);
+  fireEvent.click(screen.getByText("Angle desk lamp"));
+  expect(onSelect).toHaveBeenCalledWith(groups[0]);
+});

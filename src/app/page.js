@@ -1,703 +1,460 @@
 "use client";
-
-import { useState, useEffect } from "react";
-import { auth, initAuthPersistence } from "./firebaseConfig";
-import { onAuthStateChanged, reload } from "firebase/auth";
-import { streamListings, getMessages, streamMessages } from "@/lib/api";
-
-// Import components
-import Auth from "@/components/Auth";
-import VerificationPage from "@/components/VerificationPage";
-import MessagesList from "@/components/MessagesList";
-import ProfileSection from "@/components/ProfileSection";
+import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  Plus,
+  Search,
+  Heart,
+  MessageCircle,
+  ArrowRightLeft,
+  RotateCcw,
+  MapPin,
+  ChevronDown,
+} from "lucide-react";
+import { categories, dollars, filterItems, threads } from "@/lib/market";
+import { people, initialState, apply, project } from "@/lib/demo";
+import Artwork from "@/components/Artwork";
+import Dialog from "@/components/Dialog";
 import PostModal from "@/components/PostModal";
-import ListingDetailModal from "@/components/ListingDetailModal";
+import Details, { Save } from "@/components/ListingDetailModal";
+import MessagesList from "@/components/MessagesList";
 import MessageModal from "@/components/MessageModal";
+import ProfileSection from "@/components/ProfileSection";
+import dynamic from "next/dynamic";
 
+const Campus = dynamic(() => import("@/components/Campus"), {
+  ssr: false,
+  loading: () => <p className="empty">Connecting…</p>,
+});
 export default function HomePage() {
-  // State management
-  const [user, setUser] = useState(null);
-  const [authed, setAuthed] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [listings, setListings] = useState([]);
-  const [messages, setMessages] = useState([]);
-  const [filteredListings, setFilteredListings] = useState([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All");
-  const [showModal, setShowModal] = useState(false);
-  const [showProfile, setShowProfile] = useState(false);
-  const [showMessages, setShowMessages] = useState(false);
-  const [selectedListing, setSelectedListing] = useState(null);
-  const [showMessageModal, setShowMessageModal] = useState(false);
-
-  const categories = ["All", "Textbooks", "Electronics", "Furniture", "Clothing", "Dorm Supplies", "Other"];
-
-  // Initialize dark mode from localStorage on mount
+  return process.env.NEXT_PUBLIC_EXCHANGE_MODE === "campus" ? (
+    <Campus Marketplace={Marketplace} />
+  ) : (
+    <Sandbox />
+  );
+}
+const storageKey = "ce-sandbox-v1";
+function Sandbox() {
+  const [session, setSession] = useState(null),
+    [warn, setWarn] = useState("");
+  const current = useRef();
   useEffect(() => {
-    const savedDarkMode = localStorage.getItem('darkMode');
-    if (savedDarkMode === 'true') {
-      document.documentElement.classList.add('dark');
-    } else if (savedDarkMode === 'false') {
-      document.documentElement.classList.remove('dark');
+    let data;
+    try {
+      data = JSON.parse(localStorage.getItem(storageKey));
+      if (
+        !Array.isArray(data?.items) ||
+        !Array.isArray(data?.messages) ||
+        !Array.isArray(data?.saves)
+      )
+        data = null;
+    } catch {
+      setWarn("Storage unavailable. Changes last until you reload.");
     }
+    current.current = data || initialState();
+    setSession({ index: 0, data: current.current });
   }, []);
-
-  // --- useEffect for Authentication ---
-  useEffect(() => {
-    let cancelled = false;
-    
-    // Initialize auth persistence for session-based auth (allows multiple users in different tabs)
-    initAuthPersistence();
-    
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      if (cancelled) return;
-      
-      console.log('Auth state changed:', u ? u.email : 'no user');
-      setLoading(true);
-      
-      if (!u) {
-        setUser(null);
-        setAuthed(false);
-        setLoading(false);
-        return;
-      }
-      
+  const persist = useCallback((next, index) => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      setWarn("Storage full or unavailable. Changes last until you reload.");
+    }
+    current.current = next;
+    setSession({ index, data: next });
+  }, []);
+  const index = session?.index ?? 0,
+    user = people[index];
+  const dispatch = useCallback(
+    async (cmd) => persist(apply(current.current, user, cmd), index),
+    [index, user, persist],
+  );
+  if (!session) return <p className="empty">Opening Campus Exchange…</p>;
+  const other = people[1 - index];
+  const switchUser = () =>
+    setSession({ index: 1 - index, data: current.current });
+  return (
+    <Marketplace
+      key={index}
+      user={user}
+      data={project(session.data, user.uid)}
+      dispatch={dispatch}
+      warning={warn}
+      demo={{
+        switchUser,
+        other,
+        reset: () => {
+          persist(initialState(), 0);
+          setWarn("");
+        },
+      }}
+    />
+  );
+}
+function Marketplace({ user, data, dispatch, demo, warning, onExit }) {
+  const [tab, setTab] = useState("Browse"),
+    [category, setCategory] = useState("All"),
+    [q, setQ] = useState(""),
+    [sort, setSort] = useState("latest");
+  const [modal, setModal] = useState(null),
+    [limit, setLimit] = useState(8),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState("");
+  const [dark, setDark] = useState(false);
+  const { items, messages, saved } = data;
+  const groups = threads(messages, user.uid),
+    unread = groups.reduce((sum, x) => sum + x.unread.length, 0);
+  const own = tab === "My listings";
+  const feed = items.filter((x) =>
+    own
+      ? x.owner === user.uid
+      : tab === "Saved"
+        ? saved.includes(x.id)
+        : x.status !== "sold",
+  );
+  const rows = filterItems(feed, { q, category, sort });
+  const item = items.find((x) => x.id === modal?.id);
+  const thread = groups.find(
+    (g) => g.other === modal?.other && g.last.listing === modal?.id,
+  );
+  const close = () => {
+    setModal(null);
+    setError("");
+    setNotice("");
+  };
+  const clear = () => {
+    setQ("");
+    setSort("latest");
+    setCategory("All");
+    setLimit(8);
+  };
+  const go = (t) => {
+    close();
+    setTab(t);
+    clear();
+  };
+  const run = useCallback(
+    async (cmd) => {
+      setError("");
       try {
-        await reload(u);
-        if (cancelled) return;
-        
-        setUser(u);
-        
-        const testUsers = [
-          'testuser@wit.edu', 'testbuyer@wit.edu', 'testseller@wit.edu',
-          'testuser1@wit.edu', 'testuser2@wit.edu', 'demissied@wit.edu'
-        ];
-        
-        const isVerified = u.emailVerified || testUsers.includes(u.email);
-        setAuthed(isVerified);
-        console.log('User verified:', isVerified);
-      } catch (error) {
-        console.error('Auth error:', error);
-        if (!cancelled) {
-          setUser(null);
-          setAuthed(false);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        await dispatch(cmd);
+        return true;
+      } catch (e) {
+        setError(e.message);
+        return false;
       }
-    });
-    
-    return () => {
-      cancelled = true;
-      unsub();
-    };
+    },
+    [dispatch],
+  );
+  useEffect(() => {
+    try {
+      setDark(localStorage.getItem("ce-dark") === "true");
+    } catch {}
   }, []);
-
-  // --- useEffect for Data Fetching and Real-time Streams ---
   useEffect(() => {
-    if (!authed) return;
-
-    console.log('Setting up data streams...');
-    let cancelled = false;
-
-    // Stream listings
-    const unsubListings = streamListings((newListings) => {
-      if (!cancelled) {
-        console.log('Received listings:', newListings.length);
-        setListings(newListings);
-      }
-    });
-    
-    // Fetch initial messages
-    getMessages()
-      .then(initialMessages => {
-        if (!cancelled) {
-          console.log('Received initial messages:', initialMessages.length);
-          setMessages(initialMessages);
-        }
-      })
-      .catch(err => console.error("Failed to fetch initial messages:", err));
-      
-    // Listen for new incoming messages
-    const handleNewMessage = (newMessage) => {
-      if (cancelled) return;
-      
-      setMessages(prevMessages => {
-        // Avoid adding duplicates
-        if (prevMessages.some(msg => msg.id === newMessage.id)) {
-          return prevMessages;
-        }
-        // Add new message and re-sort
-        return [...prevMessages, newMessage].sort((a,b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-      });
-    };
-    
-    const unsubMessages = streamMessages(handleNewMessage);
-    
-    // Cleanup function
-    return () => {
-      cancelled = true;
-      console.log('Cleaning up data streams...');
-      unsubListings();
-      unsubMessages();
-    };
-  }, [authed]);
-
-  // --- useEffect for Filtering Listings ---
-  useEffect(() => {
-    let filtered = listings;
-    if (selectedCategory !== "All") {
-      filtered = filtered.filter(listing => listing.category === selectedCategory);
-    }
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(listing => 
-        listing.title.toLowerCase().includes(query) ||
-        listing.description.toLowerCase().includes(query)
-      );
-    }
-    setFilteredListings(filtered);
-  }, [listings, selectedCategory, searchQuery]);
-
-  // --- Computed values & Handlers ---
-  const unreadCount = messages.filter((m) => !m.read && m.recipientId === user?.uid).length;
-  const userListings = listings.filter(listing => listing.userId === user?.uid);
-
-  const handleViewChange = (view) => {
-    setShowProfile(view === 'profile');
-    setShowMessages(view === 'messages');
-    if (view === 'home') {
-      setShowProfile(false);
-      setShowMessages(false);
-    }
-  };
-  
-  const formatDate = (timestamp) => {
-    if (!timestamp) return 'Just now';
-    let date;
-    if (timestamp.seconds) {
-      date = new Date(timestamp.seconds * 1000);
-    } else if (timestamp.toDate) {
-      date = timestamp.toDate();
-    } else if (typeof timestamp === 'string' || typeof timestamp === 'number') {
-      date = new Date(timestamp);
-    } else {
-      return 'Just now';
-    }
-    
-    if (isNaN(date.getTime())) return 'Just now';
-    
-    const now = new Date();
-    const diffMs = now - date;
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-    
-    if (diffDays === 0) return 'Today';
-    if (diffDays === 1) return 'Yesterday';
-    if (diffDays < 7) return `${diffDays} days ago`;
-    return date.toLocaleDateString();
-  };
-
-  // --- Render Gates ---
-  if (loading) return (
-    <div style={{display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh'}}>
-        <div>Loading...</div>
+    document.documentElement.classList.toggle("dark", dark);
+  }, [dark]);
+  function onTheme() {
+    setDark(!dark);
+    try {
+      localStorage.setItem("ce-dark", String(!dark));
+    } catch {}
+  }
+  function chooseTab(t) {
+    go(t);
+    window.scrollTo(0, 0);
+  }
+  const feedback = error && (
+    <div role="alert" className="error">
+      {error}
+      <button onClick={() => setError("")}>Dismiss</button>
     </div>
   );
-  if (!user) return <Auth onAuth={() => {}} />;
-  if (!authed) return <VerificationPage user={user} />;
-
-  // --- Main Render ---
   return (
-    <div style={styles.container}>
-      {/* Header */}
-      <header style={styles.header}>
-        <div style={styles.headerContent}>
-          <div 
-            style={styles.logo}
-            onClick={() => handleViewChange('home')}
-          >
-            <span style={styles.logoText}>Campus Exchange</span>
-          </div>
-          
-          <nav style={styles.nav}>
-            <button 
-              onClick={() => handleViewChange(showMessages ? 'home' : 'messages')}
-              style={{
-                ...styles.navButton,
-                ...(showMessages ? styles.navButtonActive : {})
-              }}
-            >
-              Messages
-              {unreadCount > 0 && (
-                <span style={styles.badge}>{unreadCount}</span>
-              )}
-            </button>
-            
-            <button 
-              onClick={() => handleViewChange(showProfile ? 'home' : 'profile')}
-              style={{
-                ...styles.navButton,
-                ...(showProfile ? styles.navButtonActive : {})
-              }}
-            >
-              Profile
-            </button>
-            
-            <span className="user-email" style={styles.userEmail}>{user.email}</span>
-            
-            <button 
-              onClick={() => auth.signOut()} 
-              style={styles.signOutButton}
-            >
-              Sign Out
-            </button>
-          </nav>
-        </div>
-      </header>
-
-      <main style={styles.main}>
-        {/* Messages View */}
-        {showMessages && (
-          <MessagesList 
-            messages={messages}
-            currentUserId={user.uid}
-          />
-        )}
-
-        {/* Profile View */}
-        {showProfile && (
-          <ProfileSection 
-            user={user}
-            userListings={userListings}
-            onListingSelect={setSelectedListing}
-          />
-        )}
-
-        {/* Main Marketplace View */}
-        {!showMessages && !showProfile && (
-          <>
-            {/* Hero Section */}
-            <div style={styles.hero}>
-              <h1 style={styles.heroTitle}>WIT Student Marketplace</h1>
-              <p style={styles.heroSubtitle}>Buy and sell with your campus community</p>
-              
-              {/* Search Bar */}
-              <div style={styles.searchContainer}>
-                <input 
-                  type="text" 
-                  placeholder="Search for items..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={styles.searchInput}
-                />
-                <svg style={styles.searchIcon} width="20" height="20" viewBox="0 0 20 20" fill="none">
-                  <path d="M9 17A8 8 0 1 0 9 1a8 8 0 0 0 0 16zM19 19l-4.35-4.35" stroke="#999" strokeWidth="2" strokeLinecap="round"/>
-                </svg>
-              </div>
-              
-              <button 
-                onClick={() => setShowModal(true)}
-                style={styles.postButton}
+    <>
+      {demo && (
+        <div className="ribbon">
+          <div className="wrap row between">
+            <span>
+              Demo{" "}
+              <span className="wideOnly">
+                · sample listings saved on this device{" "}
+              </span>
+              · {user.name}
+            </span>
+            <div className="row">
+              <button className="text" onClick={demo.switchUser}>
+                <ArrowRightLeft size={14} />
+                Switch to {demo.other.name.split(" ")[0]}
+              </button>
+              <button
+                className="icon"
+                aria-label="Reset demo"
+                title="Reset demo"
+                onClick={() => setModal({ type: "reset" })}
               >
-                Post New Item
+                <RotateCcw size={15} />
               </button>
             </div>
-
-            {/* Categories */}
-            <div style={styles.categoriesSection}>
-              <div style={styles.categories}>
-                {categories.map(category => (
-                  <button
-                    key={category}
-                    onClick={() => setSelectedCategory(category)}
-                    style={{
-                      ...styles.categoryPill,
-                      ...(selectedCategory === category ? styles.categoryPillActive : {})
+          </div>
+        </div>
+      )}
+      <header>
+        <div className="wrap bar">
+          <button className="brand" onClick={() => chooseTab("Browse")}>
+            <span>
+              <ArrowRightLeft size={23} strokeWidth={2.5} />
+            </span>
+            Campus Exchange
+          </button>
+          <nav aria-label="Marketplace">
+            {["Browse", "Saved", "Inbox", "My listings"].map((t) => (
+              <button
+                key={t}
+                aria-current={tab === t ? "page" : undefined}
+                onClick={() => chooseTab(t)}
+              >
+                {t === "Saved" && <Heart size={16} />}
+                {t === "Inbox" && <MessageCircle size={16} />}
+                {t}
+                {t === "Inbox" && unread > 0 && (
+                  <span className="badge">{unread}</span>
+                )}
+              </button>
+            ))}
+          </nav>
+          <button
+            className="primary new"
+            onClick={() => setModal({ type: "post" })}
+          >
+            <Plus size={18} />
+            List an item
+          </button>
+        </div>
+      </header>
+      <main className="wrap">
+        {warning && <p role="status">{warning}</p>}
+        {notice && (
+          <p role="status" className="notice">
+            {notice}
+          </p>
+        )}
+        {!modal && feedback}
+        {tab === "Inbox" ? (
+          <MessagesList
+            groups={groups}
+            onSelect={(g) =>
+              setModal({ type: "message", id: g.last.listing, other: g.other })
+            }
+          />
+        ) : (
+          <>
+            {tab === "Browse" && (
+              <div className="hero">
+                <div>
+                  <div className="eyebrow">
+                    <span className="dot" /> Wentworth · Boston, MA
+                  </div>
+                  <h1>
+                    Good things <em>go around.</em>
+                  </h1>
+                </div>
+                <label className="search">
+                  <Search size={21} />
+                  <input
+                    type="search"
+                    value={q}
+                    aria-label="Search listings"
+                    placeholder="Search books, furniture, tech…"
+                    onChange={(e) => {
+                      setQ(e.target.value);
+                      setLimit(8);
                     }}
-                  >
-                    {category}
-                  </button>
-                ))}
+                  />
+                </label>
               </div>
-            </div>
-
-            {/* Listings Grid */}
-            <div style={styles.listingsSection}>
-              <div style={styles.listingsHeader}>
-                <h2 style={styles.listingsTitle}>
-                  {selectedCategory === "All" ? "All Items" : selectedCategory}
-                </h2>
-                <span style={styles.listingsCount}>{filteredListings.length} items</span>
-              </div>
-              
-              {filteredListings.length > 0 ? (
-                <div style={styles.grid}>
-                  {filteredListings.map((listing) => (
-                    <div 
-                      key={listing.id} 
-                      style={styles.card}
+            )}
+            {own && (
+              <ProfileSection
+                user={user}
+                items={items}
+                saved={saved}
+                dark={dark}
+                onTheme={onTheme}
+                onExit={onExit}
+              />
+            )}
+            {tab === "Saved" && <h1>Saved items</h1>}
+            <div className="filters">
+              {tab === "Browse" && (
+                <div className="cats">
+                  {["All", ...categories].map((c) => (
+                    <button
+                      key={c}
+                      aria-pressed={category === c}
                       onClick={() => {
-                        setSelectedListing(listing);
-                        setShowMessageModal(false);
+                        setCategory(c);
+                        setLimit(8);
                       }}
                     >
-                      <div style={styles.cardImage}>
-                        {listing.imageUrls && listing.imageUrls.length > 0 ? (
-                          <img 
-                            src={listing.imageUrls[0]} 
-                            alt={listing.title} 
-                            style={styles.cardImageImg}
-                          />
-                        ) : (
-                          <div style={styles.noImage}>
-                            <svg width="48" height="48" viewBox="0 0 24 24" fill="none">
-                              <path d="M21 15V19C21 20.1 20.1 21 19 21H5C3.9 21 3 20.1 3 19V5C3 3.9 3.9 3 5 3H19C20.1 3 21 3.9 21 5V9" stroke="#ccc" strokeWidth="1.5"/>
-                              <circle cx="9" cy="9" r="3" stroke="#ccc" strokeWidth="1.5"/>
-                              <path d="M21 15L17 11L5 23" stroke="#ccc" strokeWidth="1.5"/>
-                            </svg>
-                          </div>
-                        )}
-                      </div>
-                      
-                      <div style={styles.cardContent}>
-                        <h3 style={styles.cardTitle}>{listing.title}</h3>
-                        <p style={styles.cardPrice}>${listing.price}</p>
-                        <div style={styles.cardFooter}>
-                          <span style={styles.cardMeta}>{listing.category}</span>
-                          <span style={styles.cardMeta}>{formatDate(listing.createdAt)}</span>
-                        </div>
-                      </div>
-                    </div>
+                      {c}
+                    </button>
                   ))}
                 </div>
-              ) : (
-                <div style={styles.emptyState}>
-                  <svg width="64" height="64" viewBox="0 0 24 24" fill="none">
-                    <path d="M11 6L13 6M11 12L13 12M11 18L13 18" stroke="#ccc" strokeWidth="2" strokeLinecap="round"/>
-                    <rect x="3" y="3" width="18" height="18" rx="2" stroke="#ccc" strokeWidth="1.5"/>
-                  </svg>
-                  <h3 style={styles.emptyTitle}>No items found</h3>
-                  <p style={styles.emptyText}>
-                    Try adjusting your filters or be the first to post
-                  </p>
-                </div>
               )}
+              <label className="sort">
+                <select
+                  aria-label="Sort listings"
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value)}
+                >
+                  <option value="latest">Newest first</option>
+                  <option value="low">Price: low first</option>
+                  <option value="high">Price: high first</option>
+                </select>
+                <ChevronDown size={15} />
+              </label>
             </div>
+            {rows.length ? (
+              <>
+                <div className="grid">
+                  {rows.slice(0, limit).map((x) => (
+                    <article key={x.id}>
+                      <button
+                        className="card"
+                        aria-label={"Open " + x.title}
+                        onClick={() => setModal({ type: "detail", id: x.id })}
+                      >
+                        <Artwork item={x} />
+                        <div className="row between">
+                          <strong>{x.title}</strong>
+                          <b>
+                            {x.status === "sold"
+                              ? "Sold"
+                              : x.cents
+                                ? dollars(x.cents)
+                                : "Free"}
+                          </b>
+                        </div>
+                        <div className="meta">
+                          {x.condition} · {x.category}
+                        </div>
+                        <div className="meta row">
+                          <MapPin size={13} />
+                          {x.location}
+                        </div>
+                      </button>
+                      {x.owner !== user.uid && (
+                        <Save item={x} saved={saved.includes(x.id)} run={run} />
+                      )}
+                    </article>
+                  ))}
+                </div>
+                {limit < rows.length && (
+                  <button className="more" onClick={() => setLimit(limit + 8)}>
+                    Show more ({rows.length - limit})
+                  </button>
+                )}
+              </>
+            ) : (
+              <div className="empty">
+                <h2>
+                  {own
+                    ? "No listings yet"
+                    : tab === "Saved"
+                      ? "No saved items"
+                      : "No matches"}
+                </h2>
+                <p>
+                  {own
+                    ? "List an item to see it here."
+                    : tab === "Saved"
+                      ? "Use the heart on a listing to save it."
+                      : "Try a different search or category."}
+                </p>
+                <button onClick={() => chooseTab("Browse")}>
+                  {tab === "Browse" ? "Clear filters" : "Browse items"}
+                </button>
+              </div>
+            )}
           </>
         )}
       </main>
-
-      {/* Modals */}
-      {showModal && (
-        <PostModal 
-          user={user}
-          onClose={() => setShowModal(false)}
-        />
+      <footer className="wrap row between">
+        <span>
+          {demo
+            ? "Sample marketplace · no transactions or real messages"
+            : "Meet in a public place for pickup."}
+        </span>
+        <button onClick={onTheme} className="text">
+          {dark ? "Light" : "Dark"} mode
+        </button>
+      </footer>
+      {modal && (
+        <section className="overlay" data-overlay>
+          {modal.type === "reset" ? (
+            <Dialog title="Reset the demo?" onClose={close}>
+              <p>
+                Remove local listings, saved items and conversations on this
+                device?
+              </p>
+              <button
+                className="danger"
+                onClick={() => {
+                  demo.reset();
+                  go("Browse");
+                }}
+              >
+                Reset sample data
+              </button>
+            </Dialog>
+          ) : modal.type === "post" ? (
+            <PostModal
+              run={dispatch}
+              onClose={(posted) => {
+                if (posted === true) {
+                  go("My listings");
+                  setNotice("Listing posted.");
+                } else close();
+              }}
+            />
+          ) : modal.type === "message" && (thread || item) ? (
+            <MessageModal
+              feedback={feedback}
+              item={item}
+              thread={thread}
+              user={user}
+              run={run}
+              onClose={close}
+              afterSend={() => {
+                go("Inbox");
+                setNotice(
+                  demo
+                    ? "Message sent. Switch to " +
+                        demo.other.name.split(" ")[0] +
+                        " to reply."
+                    : "Message sent.",
+                );
+              }}
+            />
+          ) : item ? (
+            <Details
+              feedback={feedback}
+              item={item}
+              saved={saved.includes(item.id)}
+              user={user}
+              onClose={close}
+              onMessage={() =>
+                setModal({ type: "message", id: item.id, other: item.owner })
+              }
+              run={run}
+            />
+          ) : (
+            <Dialog title="Listing unavailable" onClose={close}>
+              <p>This listing has been removed.</p>
+            </Dialog>
+          )}
+        </section>
       )}
-
-      {selectedListing && (
-        <ListingDetailModal
-          listing={selectedListing}
-          currentUser={user}
-          onClose={() => setSelectedListing(null)}
-          onMessageClick={() => setShowMessageModal(true)}
-        />
-      )}
-
-      {showMessageModal && selectedListing && (
-        <MessageModal
-          listing={selectedListing}
-          currentUser={user}
-          onClose={() => setShowMessageModal(false)}
-        />
-      )}
-
-      <style jsx>{`
-        @media (max-width: 768px) {
-          .user-email {
-            display: none;
-          }
-          header, nav button, .logoText {
-            font-size: 0.875rem !important;
-          }
-        }
-      `}</style>
-    </div>
+    </>
   );
 }
-
-const styles = {
-  container: {
-    minHeight: '100vh',
-    backgroundColor: '#ffffff',
-    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif',
-    color: '#000000'
-  },
-  header: {
-    backgroundColor: '#ffffff',
-    borderBottom: '1px solid #f0f0f0',
-    position: 'sticky',
-    top: 0,
-    zIndex: 100,
-    backdropFilter: 'blur(20px)',
-    WebkitBackdropFilter: 'blur(20px)',
-    background: 'rgba(255, 255, 255, 0.85)'
-  },
-  headerContent: {
-    maxWidth: '1200px',
-    margin: '0 auto',
-    padding: '1rem 2rem',
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center'
-  },
-  logo: {
-    cursor: 'pointer'
-  },
-  logoText: {
-    fontSize: '1.125rem',
-    fontWeight: '600',
-    letterSpacing: '-0.02em',
-    color: '#000000'
-  },
-  nav: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '2rem'
-  },
-  navButton: {
-    background: 'none',
-    border: 'none',
-    color: '#666666',
-    fontSize: '0.9375rem',
-    fontWeight: '500',
-    cursor: 'pointer',
-    padding: '0.5rem 0',
-    position: 'relative',
-    transition: 'color 0.2s ease',
-    letterSpacing: '-0.01em'
-  },
-  navButtonActive: {
-    color: '#000000'
-  },
-  badge: {
-    position: 'absolute',
-    top: '-4px',
-    right: '-16px',
-    backgroundColor: '#000000',
-    color: '#ffffff',
-    borderRadius: '10px',
-    padding: '2px 6px',
-    fontSize: '0.6875rem',
-    fontWeight: '600',
-    minWidth: '18px',
-    textAlign: 'center'
-  },
-  userEmail: {
-    fontSize: '0.875rem',
-    color: '#666666',
-    fontWeight: '400'
-  },
-  signOutButton: {
-    background: 'none',
-    border: '1px solid #e5e5e5',
-    color: '#666666',
-    fontSize: '0.875rem',
-    fontWeight: '500',
-    padding: '0.5rem 1rem',
-    borderRadius: '6px',
-    cursor: 'pointer',
-    transition: 'all 0.2s ease'
-  },
-  main: {
-    maxWidth: '1200px',
-    margin: '0 auto',
-    padding: '0 2rem'
-  },
-  hero: {
-    textAlign: 'center',
-    padding: '4rem 0',
-    borderBottom: '1px solid #f0f0f0'
-  },
-  heroTitle: {
-    fontSize: '3rem',
-    fontWeight: '700',
-    letterSpacing: '-0.03em',
-    margin: '0 0 0.5rem 0',
-    color: '#000000'
-  },
-  heroSubtitle: {
-    fontSize: '1.25rem',
-    color: '#666666',
-    margin: '0 0 3rem 0',
-    fontWeight: '400'
-  },
-  searchContainer: {
-    position: 'relative',
-    maxWidth: '500px',
-    margin: '0 auto 2rem'
-  },
-  searchInput: {
-    width: '100%',
-    padding: '1rem 1rem 1rem 3rem',
-    fontSize: '1rem',
-    border: '1px solid #e5e5e5',
-    borderRadius: '10px',
-    backgroundColor: '#f8f8f8',
-    outline: 'none',
-    transition: 'all 0.2s ease',
-    fontWeight: '400'
-  },
-  searchIcon: {
-    position: 'absolute',
-    left: '1rem',
-    top: '50%',
-    transform: 'translateY(-50%)',
-    pointerEvents: 'none'
-  },
-  postButton: {
-    backgroundColor: '#000000',
-    color: '#ffffff',
-    border: 'none',
-    padding: '0.875rem 2rem',
-    fontSize: '0.9375rem',
-    fontWeight: '500',
-    borderRadius: '8px',
-    cursor: 'pointer',
-    transition: 'transform 0.2s ease, box-shadow 0.2s ease',
-    letterSpacing: '-0.01em'
-  },
-  categoriesSection: {
-    padding: '2rem 0',
-    borderBottom: '1px solid #f0f0f0'
-  },
-  categories: {
-    display: 'flex',
-    gap: '0.75rem',
-    justifyContent: 'center',
-    flexWrap: 'wrap'
-  },
-  categoryPill: {
-    background: 'none',
-    border: '1px solid #e5e5e5',
-    color: '#666666',
-    padding: '0.5rem 1.25rem',
-    borderRadius: '20px',
-    fontSize: '0.875rem',
-    fontWeight: '500',
-    cursor: 'pointer',
-    transition: 'all 0.2s ease',
-    letterSpacing: '-0.01em'
-  },
-  categoryPillActive: {
-    backgroundColor: '#000000',
-    color: '#ffffff',
-    borderColor: '#000000'
-  },
-  listingsSection: {
-    padding: '3rem 0 4rem'
-  },
-  listingsHeader: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    marginBottom: '2rem'
-  },
-  listingsTitle: {
-    fontSize: '1.75rem',
-    fontWeight: '600',
-    letterSpacing: '-0.02em',
-    margin: 0,
-    color: '#000000'
-  },
-  listingsCount: {
-    fontSize: '0.9375rem',
-    color: '#999999',
-    fontWeight: '400'
-  },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-    gap: '1.5rem'
-  },
-  card: {
-    backgroundColor: '#ffffff',
-    border: '1px solid #f0f0f0',
-    borderRadius: '12px',
-    overflow: 'hidden',
-    cursor: 'pointer',
-    transition: 'transform 0.2s ease, box-shadow 0.2s ease'
-  },
-  cardImage: {
-    width: '100%',
-    height: '240px',
-    backgroundColor: '#fafafa',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderBottom: '1px solid #f0f0f0'
-  },
-  cardImageImg: {
-    width: '100%',
-    height: '100%',
-    objectFit: 'cover'
-  },
-  noImage: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: '0.5rem',
-    color: '#cccccc'
-  },
-  cardContent: {
-    padding: '1.25rem'
-  },
-  cardTitle: {
-    fontSize: '1rem',
-    fontWeight: '500',
-    marginBottom: '0.5rem',
-    color: '#000000',
-    letterSpacing: '-0.01em',
-    lineHeight: '1.4',
-    display: '-webkit-box',
-    WebkitLineClamp: 1,
-    WebkitBoxOrient: 'vertical',
-    overflow: 'hidden'
-  },
-  cardPrice: {
-    fontSize: '1.375rem',
-    fontWeight: '600',
-    color: '#000000',
-    marginBottom: '0.75rem',
-    letterSpacing: '-0.02em'
-  },
-  cardFooter: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    paddingTop: '0.75rem',
-    borderTop: '1px solid #f5f5f5'
-  },
-  cardMeta: {
-    fontSize: '0.8125rem',
-    color: '#999999',
-    fontWeight: '400'
-  },
-  emptyState: {
-    textAlign: 'center',
-    padding: '4rem 2rem',
-    color: '#999999'
-  },
-  emptyTitle: {
-    fontSize: '1.25rem',
-    fontWeight: '500',
-    margin: '1rem 0 0.5rem',
-    color: '#666666'
-  },
-  emptyText: {
-    fontSize: '0.9375rem',
-    color: '#999999',
-    margin: 0
-  }
-};

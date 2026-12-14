@@ -1,111 +1,67 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import MessageModal from '@/components/MessageModal'
-
-jest.mock('@/lib/api', () => ({
-  sendMessage: jest.fn()
-}))
-
-const mockListing = {
-  id: 'listing-1',
-  title: 'Calculus Textbook',
-  price: 75,
-  category: 'Textbooks',
-  userId: 'seller-uid',
-  userEmail: 'seller@wit.edu',
-  imageUrls: ['https://example.com/image1.jpg']
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { initialState, people, apply } from "@/lib/demo";
+import { threads } from "@/lib/market";
+import MessageModal from "../MessageModal";
+const item = initialState().items[0];
+function open(overrides = {}) {
+  const props = {
+    user: people[0],
+    item,
+    run: jest.fn().mockResolvedValue(true),
+    afterSend: jest.fn(),
+    ...overrides,
+  };
+  render(<MessageModal {...props} />);
+  return props;
 }
-
-const mockCurrentUser = {
-  uid: 'current-user-uid',
-  email: 'current@wit.edu'
-}
-
-const mockOnClose = jest.fn()
-
-describe('MessageModal', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
-  })
-
-  test('renders message modal with listing info', () => {
-    render(
-      <MessageModal
-        listing={mockListing}
-        currentUser={mockCurrentUser}
-        onClose={mockOnClose}
-      />
-    )
-
-    expect(screen.getByText('💬 Send Message')).toBeInTheDocument()
-    expect(screen.getByText('Calculus Textbook')).toBeInTheDocument()
-    expect(screen.getByText('$75')).toBeInTheDocument()
-    expect(screen.getByText('To: seller@wit.edu')).toBeInTheDocument()
-  })
-
-  test('displays quick message options', () => {
-    render(
-      <MessageModal
-        listing={mockListing}
-        currentUser={mockCurrentUser}
-        onClose={mockOnClose}
-      />
-    )
-
-    expect(screen.getByText('Quick Messages:')).toBeInTheDocument()
-    expect(screen.getByText("Hi! Is this item still available?")).toBeInTheDocument()
-  })
-
-  test('fills textarea with quick message when clicked', async () => {
-    const user = userEvent.setup()
-    render(
-      <MessageModal
-        listing={mockListing}
-        currentUser={mockCurrentUser}
-        onClose={mockOnClose}
-      />
-    )
-
-    const quickMessageButton = screen.getByText("Hi! Is this item still available?")
-    await user.click(quickMessageButton)
-
-    const textarea = screen.getByPlaceholderText('Type your message here...')
-    expect(textarea.value).toBe("Hi! Is this item still available?")
-  })
-
-  test('sends message successfully', async () => {
-    const { sendMessage } = require('@/lib/api')
-    sendMessage.mockResolvedValue({ id: 'message-id' })
-
-    const user = userEvent.setup()
-    render(
-      <MessageModal
-        listing={mockListing}
-        currentUser={mockCurrentUser}
-        onClose={mockOnClose}
-      />
-    )
-
-    const textarea = screen.getByPlaceholderText('Type your message here...')
-    await user.type(textarea, 'I am interested in this textbook')
-
-    // Fix: Find submit button by searching for button with type="submit"
-    const sendButton = screen.getByRole('button', { name: /send message/i }) || 
-                      document.querySelector('button[type="submit"]')
-    await user.click(sendButton)
-
-    await waitFor(() => {
-      expect(sendMessage).toHaveBeenCalledWith({
-        senderId: 'current-user-uid',
-        senderEmail: 'current@wit.edu',
-        recipientId: 'seller-uid',
-        recipientEmail: 'seller@wit.edu',
-        listingId: 'listing-1',
-        listingTitle: 'Calculus Textbook',
-        message: 'I am interested in this textbook'
-      })
-    })
-
-    expect(mockOnClose).toHaveBeenCalled()
-  })
-})
+test("names seller and item", () => {
+  open();
+  expect(screen.getByRole("dialog")).toHaveAccessibleName(item.title);
+  expect(screen.getByText(/Eli Ortiz/)).toBeVisible();
+});
+test("offers three quick replies and inserts one", () => {
+  open();
+  expect(screen.getAllByRole("button", { name: /\?/ })).toHaveLength(3);
+  fireEvent.click(screen.getByText("Is the price flexible?"));
+  expect(screen.getByLabelText("Message")).toHaveValue(
+    "Is the price flexible?",
+  );
+});
+test("sends buyer request to the seller", async () => {
+  const { run, afterSend } = open();
+  expect(screen.getByText("Send message")).toBeDisabled();
+  fireEvent.click(screen.getByText("Can we meet today?"));
+  fireEvent.click(screen.getByText("Send message"));
+  await waitFor(() => expect(afterSend).toHaveBeenCalled());
+  expect(run).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "message",
+      item: "lamp",
+      recipient: "eli",
+      body: "Can we meet today?",
+    }),
+  );
+});
+test("marks incoming messages read and binds seller reply to a buyer", async () => {
+  const { messages } = apply(
+    initialState(),
+    people[0],
+    { type: "message", recipient: "eli", body: "Hello", item: "lamp" },
+    "first",
+  );
+  const thread = threads(messages, "eli")[0];
+  const { run, afterSend } = open({ user: people[1], thread });
+  expect(run).toHaveBeenCalledWith({ type: "read", ids: ["first"] });
+  fireEvent.change(screen.getByLabelText("Message"), {
+    target: { value: "Hi" },
+  });
+  fireEvent.click(screen.getByText("Send message"));
+  await waitFor(() => expect(afterSend).toHaveBeenCalled());
+  expect(run).toHaveBeenCalledWith({
+    type: "message",
+    recipient: "nora",
+    item: "lamp",
+    body: "Hi",
+    replyTo: "first",
+  });
+});

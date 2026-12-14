@@ -1,63 +1,51 @@
 # Campus Exchange
 
-A campus marketplace prototype for posting items, browsing listings, saving items, and messaging sellers. Built with Next.js, React, Express, and Firebase.
+[Open the marketplace](https://campus-exchange-4323b.web.app/) · [Phone preview](docs/phone.png) · [How it works](docs/architecture.md) · [Test guide](docs/status.md)
 
-The application includes email authentication, listing images, search and pagination, saved listings, conversations, and notifications. The frontend uses Firebase directly for some operations and an Express API for others; [architecture notes](docs/architecture.md) explain the split.
+When one student moves out and another moves in, a desk lamp can change hands across campus. Campus Exchange lets students list what they have, find what they need and agree on a public pickup spot.
 
-**Status:** prototype. The existing frontend test suite has failures, and the backend integration tests require a separate Firebase test project. See [validation and limitations](docs/status.md).
+![Marketplace showing a desk lamp, camera, chair, textbooks and other campus finds](docs/desktop.png)
 
-## Run locally
+## Try both sides of a sale
 
-Use Node.js 22 and npm. You will need a Firebase project with Authentication, Firestore, and Storage configured.
+1. Open the **Angle desk lamp**. Choose **Message seller**, pick a question and send it.
+2. Use **Switch to Eli** in the top bar. Open **Inbox** and reply as the seller.
+3. In **My listings**, open the lamp and mark it sold. It disappears from Browse. Relist it or use the reset arrow in the top bar to restore all samples.
+
+The public demo opens immediately. Nora and Eli are fictional, and their listings, saves and messages stay in this browser. You can also post your own sample item with photos. There is no account setup. Messages stay local and the demo processes no payments. Keep personal information out of the demo.
+
+## Engineering
+
+The same React interface works with two data sources. The public version runs locally in a browser. In campus mode, an Express API checks verified campus identities and stores listings, private conversations and saves in Firestore. A buyer can message the seller, and the seller can only reply to a buyer who contacted them about that particular item.
+
+| Decision                                                | Where to look                                                                |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Share input validation and permissions across modes     | [Marketplace rules](src/lib/market.js)                                       |
+| Exercise both sides of the exchange without an account  | [Demo state](src/lib/demo.js)                                                |
+| Keep private conversations scoped to their participants | [Message routes](backend/routes/messages.js)                                 |
+| Verify listings and responses in separate sessions      | [Auth and Firestore browser test](tests/campus/signin.test.js)               |
+| Keep the public preview self-contained                  | [Product illustrations](src/components/Artwork.js) and locally bundled fonts |
+
+## Run the demo
+
+Use Node.js 24.12 or later and npm. No environment file is required.
 
 ```sh
 git clone https://github.com/danieldemissietadesse/campus-exchange.git
 cd campus-exchange
 npm ci
-npm --prefix backend ci
-cp .env.example .env.local
-cp backend/.env.example backend/.env
+npm run dev
 ```
 
-Fill in the environment files using the [configuration guide](docs/configuration.md), then start both processes:
+Open [localhost:3000](http://localhost:3000). For a static build, use `npm run build` and then `npm start`.
+
+## Check the release
 
 ```sh
-npm run dev:both
+npm --prefix backend ci
+npm run test:all
 ```
 
-The frontend runs at `http://localhost:3000`; the API runs at `http://localhost:5001`. `GET /api/health` checks the API process.
+The default browser checks use installed Google Chrome. In CI, run `npx playwright install --with-deps chromium` and set `CI=true`. The [test guide](docs/status.md) covers isolated Firebase tests and the [configuration guide](docs/configuration.md) explains the campus service.
 
-## Repository layout
-
-```text
-src/app/            Pages, layout, and Firebase client setup
-src/components/     Authentication, listings, profiles, and messaging UI
-src/lib/            API client and Firebase data access
-backend/            Express API, middleware, and integration tests
-tests/systems/      Playwright browser tests
-docs/               Configuration, architecture, and validation notes
-public/             Static assets
-```
-
-Dependencies, build output, logs, Firebase caches, and test reports are generated locally and are not source files.
-
-## Development commands
-
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Start the frontend |
-| `npm --prefix backend run dev` | Start the API |
-| `npm run dev:both` | Start both processes |
-| `npm test -- --runInBand` | Run frontend Jest tests with mocks |
-| `npm run lint` | Run the existing Next.js lint check |
-| `npm run build` | Build the static frontend export in `out/` |
-| `npm --prefix backend test` | Run integration tests against the configured Firebase project |
-| `npm run test:systems` | Start the app and run Playwright scenarios |
-
-For backend or browser tests, use a dedicated disposable Firebase project. Those tests can create and delete data. Install the Playwright browser with `npx playwright install chromium` before browser tests.
-
-## Working on the project
-
-Keep changes focused and include the behavior you changed, how you checked it, and any remaining limitations in the pull request. Preserve the existing test coverage when updating UI expectations. Do not commit credentials or generated files.
-
-Deployment settings in `firebase.json` describe Firebase Hosting. Select your own project with the Firebase CLI and configure the backend separately before deploying. The repository is not a production deployment template.
+The public deployment is a portfolio demonstration. Real-world student use would require moderation, privacy procedures, operational monitoring and a separate hosted API.

@@ -1,192 +1,150 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require("@playwright/test");
+const button = (el, name) =>
+  el.getByRole("button", { name, exact: typeof name === "string" });
+const click = (el, name) => button(el, name).click();
+const field = (el, name) => el.getByLabel(name, { exact: true });
 
-test.describe('Campus Exchange E2E Tests', () => {
-  test('can access homepage', async ({ page }) => {
-    await page.goto('http://localhost:3000');
-    
-    // Should see the auth page - be more specific with selectors
-    await expect(page.getByRole('heading', { name: '📦 Campus Exchange' })).toBeVisible();
-    await expect(page.locator('input[type="email"]')).toBeVisible();
-    await expect(page.getByText('Welcome Back!')).toBeVisible();
-    
-    console.log('✅ Homepage loads successfully');
+test.beforeEach(async ({ page, baseURL }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("response", (r) => {
+    if (r.status() >= 400) errors.push(r.url());
   });
+  page.on("request", (r) => {
+    if (!r.url().startsWith(baseURL) && !r.url().startsWith("data:"))
+      errors.push(r.url());
+  });
+  page.errors = errors;
+  await page.goto("./");
+  await expect(button(page, "Reset demo")).toBeAttached();
+  await expect(button(page, "Open Angle desk lamp")).toBeVisible();
+  expect(
+    await page
+      .locator(".cats button")
+      .evaluateAll((buttons) =>
+        buttons.every((b) => b.scrollWidth <= b.clientWidth),
+      ),
+  ).toBe(true);
+});
+test.afterEach(async ({ page }) => {
+  expect(page.errors).toEqual([]);
+  expect(
+    await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+  ).toBe(true);
+});
+test("search, category, price, paging and a saved item survive their intended lifetimes", async ({
+  page,
+}, info) => {
+  await page.evaluate(() => document.fonts.ready);
+  if (process.env.PREVIEW_DIR)
+    await page.screenshot({
+      path: process.env.PREVIEW_DIR + "/" + info.project.name + ".png",
+    });
+  const cards = page.locator("article");
+  await expect(cards).toHaveCount(8);
+  await click(page, /Show more/);
+  await expect(cards).toHaveCount(10);
+  await click(page, "Electronics");
+  await expect(cards).toHaveCount(3);
+  await field(page, "Sort listings").selectOption("low");
+  await expect(cards.first()).toContainText("Portable speaker");
+  await field(page, "Search listings").fill("film camera");
+  await expect(cards).toHaveCount(1);
+  await click(page, "Save 35mm film camera");
+  await field(page, "Search listings").fill("mug");
+  await click(page, "Clear filters");
+  await click(page, "Dark mode");
+  await page.reload();
+  await expect(button(page, "Light mode")).toBeVisible();
+  await click(page, "Saved");
+  await expect(cards).toHaveCount(1);
+  await click(page, "Unsave 35mm film camera");
+  await expect(page.getByText("No saved items")).toBeVisible();
+});
+test("buyer and seller can exchange private messages, read and reset", async ({
+  page,
+}) => {
+  await click(page, "Open Angle desk lamp");
+  await click(page, "Message seller");
+  await click(page, "Can we meet today?");
+  await click(page, "Send message");
+  await expect(page.getByText("Message sent.", { exact: false })).toBeVisible();
+  await click(page, "Switch to Eli");
+  await click(page, /Inbox.*1/);
+  await click(page, /Angle desk lamp.*Nora Chen/);
+  await field(page, "Message").fill("Yes, library steps at noon.");
+  await click(page, "Send message");
+  await click(page, "Switch to Nora");
+  await click(page, /Inbox.*1/);
+  await click(page, /Angle desk lamp.*Eli Ortiz/);
+  await expect(page.getByRole("dialog")).toContainText(
+    "Yes, library steps at noon.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await click(page, "Reset demo");
+  await click(page, "Reset sample data");
+  await click(page, "Inbox");
+  await expect(page.getByText(/No messages yet/)).toBeVisible();
+});
+test("post two photos, view as the buyer, sell, relist and delete", async ({
+  page,
+}) => {
+  await click(page, "List an item");
+  const dialog = page.getByRole("dialog");
+  await field(dialog, "Item title").fill("Drawing board");
+  await field(dialog, "Price ($)").fill("26.45");
+  await dialog
+    .getByRole("combobox", { name: "Category" })
+    .selectOption("Other");
+  await field(dialog, "Description").fill("Excellent condition.");
+  const buffer = await page.evaluate(
+    () => document.createElement("canvas").toDataURL().split(",")[1],
+  );
+  const file = {
+    name: "test.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(buffer, "base64"),
+  };
+  await field(dialog, "Photos").setInputFiles([file, file]);
+  await click(dialog, "Post listing");
+  await expect(page.getByText("Listing posted.")).toBeVisible();
+  await click(page, "Switch to Eli");
+  await click(page, "Open Drawing board");
+  await expect(dialog).toContainText("$26.45");
+  await expect(dialog.getByRole("img")).toBeVisible();
+  await click(dialog, "Next photo");
+  await expect(dialog).toContainText("2/2");
+  await click(dialog, "Save Drawing board");
+  await click(dialog, "Close");
+  await click(page, "Switch to Nora");
+  await click(page, "Open Drawing board");
+  await click(dialog, "Mark as sold");
+  await click(dialog, "Close");
+  await expect(button(page, "Open Drawing board")).toHaveCount(0);
+  await click(page, "My listings");
+  await click(page, "Open Drawing board");
+  await click(dialog, "Relist item");
+  await click(dialog, "Delete listing");
+  await click(dialog, "Confirm deletion");
+  await click(page, "Switch to Eli");
+  await click(page, "Saved");
+  await expect(page.getByText("No saved items")).toBeVisible();
+});
 
-  test('can login with test user', async ({ page }) => {
-    await page.goto('http://localhost:3000');
-    
-    // Fill login form
-    await page.fill('input[type="email"]', 'demissied@wit.edu');
-    await page.fill('input[type="password"]', 'Worknesh12!');
-    await page.click('button[type="submit"]');
-    
-    // Wait for navigation to marketplace
-    await expect(page.getByText('WIT Student Marketplace')).toBeVisible({ timeout: 15000 });
-    
-    // Look for user email in header - be more specific about location
-    await expect(page.locator('header').getByText('demissied@wit.edu')).toBeVisible();
-    
-    // Verify we're on the marketplace page
-    await expect(page.getByText('Post New Item')).toBeVisible();
-    await expect(page.getByText('Messages')).toBeVisible();
-    await expect(page.getByText('Profile')).toBeVisible();
-    
-    console.log('✅ Login successful');
-  });
-
-  test('can post a new item', async ({ page }) => {
-    // Login first
-    await page.goto('http://localhost:3000');
-    await page.fill('input[type="email"]', 'demissied@wit.edu');
-    await page.fill('input[type="password"]', 'Worknesh12!');
-    await page.click('button[type="submit"]');
-    
-    // Wait for marketplace
-    await expect(page.getByText('WIT Student Marketplace')).toBeVisible({ timeout: 15000 });
-    
-    // Click Post New Item
-    await page.getByText('Post New Item').click();
-    
-    // Fill out the form
-    await page.fill('input[placeholder*="Calculus"]', 'E2E Test Textbook');
-    await page.fill('input[placeholder="0.00"]', '45');
-    await page.selectOption('select', 'Textbooks');
-    await page.fill('textarea[placeholder*="Describe"]', 'This is a test item for E2E testing');
-    
-    // Submit the form
-    await page.getByText('Post Item').click();
-    
-    // Verify item appears (wait for it to show up)
-    await expect(page.getByText('E2E Test Textbook')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText('$45')).toBeVisible();
-    
-    console.log('✅ Item posting successful');
-  });
-
-  test('can search for items', async ({ page }) => {
-    // Login first
-    await page.goto('http://localhost:3000');
-    await page.fill('input[type="email"]', 'demissied@wit.edu');
-    await page.fill('input[type="password"]', 'Worknesh12!');
-    await page.click('button[type="submit"]');
-    
-    await expect(page.getByText('WIT Student Marketplace')).toBeVisible({ timeout: 15000 });
-    
-    // Search for textbooks
-    await page.fill('input[placeholder*="Search"]', 'textbook');
-    
-    // Wait a moment for search to filter
-    await page.waitForTimeout(1000);
-    
-    // Should show search results
-    await expect(page.getByText('Textbooks')).toBeVisible();
-    
-    console.log('✅ Search functionality working');
-  });
-
-  test('can navigate to profile', async ({ page }) => {
-    // Login first
-    await page.goto('http://localhost:3000');
-    await page.fill('input[type="email"]', 'demissied@wit.edu');
-    await page.fill('input[type="password"]', 'Worknesh12!');
-    await page.click('button[type="submit"]');
-    
-    await expect(page.getByText('WIT Student Marketplace')).toBeVisible({ timeout: 15000 });
-    
-    // Click Profile button
-    await page.getByText('Profile').click();
-    
-    // Should see profile page
-    await expect(page.getByText('My Profile')).toBeVisible();
-    await expect(page.getByText('Account Information')).toBeVisible();
-    await expect(page.getByText('demissied@wit.edu')).toBeVisible();
-    
-    console.log('✅ Profile navigation successful');
-  });
-
-  test('can toggle dark mode in settings', async ({ page }) => {
-    // Login first
-    await page.goto('http://localhost:3000');
-    await page.fill('input[type="email"]', 'demissied@wit.edu');
-    await page.fill('input[type="password"]', 'Worknesh12!');
-    await page.click('button[type="submit"]');
-    
-    await expect(page.getByText('WIT Student Marketplace')).toBeVisible({ timeout: 15000 });
-    
-    // Navigate to profile
-    await page.getByText('Profile').click();
-    await expect(page.getByText('My Profile')).toBeVisible();
-    
-    // Click Settings tab
-    await page.getByText('Settings').click();
-    
-    // Look for dark mode toggle
-    await expect(page.getByText('Dark Mode')).toBeVisible();
-    
-    // Check if dark class is applied to document
-    const darkModeToggle = page.locator('input[type="checkbox"]').last(); // Assuming dark mode is last toggle
-    await darkModeToggle.click();
-    
-    // Wait a moment for the change to apply
-    await page.waitForTimeout(500);
-    
-    // Check if dark mode is applied (you might need to check CSS classes or styles)
-    console.log('✅ Dark mode toggle working');
-  });
-
-  test('can save and view saved listings', async ({ page }) => {
-    // Login first
-    await page.goto('http://localhost:3000');
-    await page.fill('input[type="email"]', 'demissied@wit.edu');
-    await page.fill('input[type="password"]', 'Worknesh12!');
-    await page.click('button[type="submit"]');
-    
-    await expect(page.getByText('WIT Student Marketplace')).toBeVisible({ timeout: 15000 });
-    
-    // Look for any listing and save it
-    const firstListing = page.locator('.listing-card').first();
-    if (await firstListing.isVisible()) {
-      await firstListing.click();
-      
-      // Look for save button in modal
-      const saveButton = page.getByText('Save');
-      if (await saveButton.isVisible()) {
-        await saveButton.click();
-        
-        // Close modal
-        await page.getByText('×').click();
-        
-        // Navigate to profile and check saved listings
-        await page.getByText('Profile').click();
-        await page.getByText('Saved').click();
-        
-        // Should see the saved listing
-        await expect(page.locator('.listing-card')).toBeVisible({ timeout: 5000 });
-        
-        console.log('✅ Save listings functionality working');
-      }
-    }
-  });
-
-  test('can logout successfully', async ({ page }) => {
-    // Login first
-    await page.goto('http://localhost:3000');
-    await page.fill('input[type="email"]', 'demissied@wit.edu');
-    await page.fill('input[type="password"]', 'Worknesh12!');
-    await page.click('button[type="submit"]');
-    
-    await expect(page.getByText('WIT Student Marketplace')).toBeVisible({ timeout: 15000 });
-    
-    // Navigate to profile first to find sign out button
-    await page.getByText('Profile').click();
-    
-    // Click Sign Out
-    await page.getByText('Sign Out').click();
-    
-    // Should return to login page
-    await expect(page.getByText('Welcome Back!')).toBeVisible({ timeout: 10000 });
-    await expect(page.locator('input[type="email"]')).toBeVisible();
-    
-    console.log('✅ Logout successful');
-  });
+test("unavailable storage leaves a usable session and a visible warning", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new Error("Unavailable");
+      },
+    }),
+  );
+  await page.reload();
+  await expect(page.getByText(/Storage unavailable/)).toBeVisible();
+  await click(page, "Save Angle desk lamp");
+  await click(page, "Saved");
+  await expect(page.locator("article")).toHaveCount(1);
 });

@@ -1,104 +1,70 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import PostModal from '@/components/PostModal'
-
-jest.mock('@/lib/api', () => ({
-  createListing: jest.fn()
-}))
-
-const mockUser = {
-  uid: 'test-uid',
-  email: 'test@wit.edu'
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import PostModal, { preparePhoto } from "../PostModal";
+function open() {
+  const props = { run: jest.fn(), onClose: jest.fn() };
+  render(<PostModal {...props} />);
+  return props;
 }
-
-const mockOnClose = jest.fn()
-
-describe('PostModal', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
-  })
-
-  test('renders post modal with form fields', () => {
-    render(<PostModal user={mockUser} onClose={mockOnClose} />)
-
-    expect(screen.getByText('✨ Post New Item')).toBeInTheDocument()
-    expect(screen.getByText('Item Title')).toBeInTheDocument()
-    expect(screen.getByText('Price ($)')).toBeInTheDocument()
-    expect(screen.getByText('Category')).toBeInTheDocument()
-    expect(screen.getByText('Description')).toBeInTheDocument()
-  })
-
-  test('closes modal when clicking close button', () => {
-    render(<PostModal user={mockUser} onClose={mockOnClose} />)
-
-    const closeButton = screen.getByText('✕')
-    fireEvent.click(closeButton)
-
-    expect(mockOnClose).toHaveBeenCalled()
-  })
-
-  test('validates required fields', async () => {
-    const user = userEvent.setup()
-    render(<PostModal user={mockUser} onClose={mockOnClose} />)
-
-    const submitButton = screen.getByText('🚀 Post Item')
-    await user.click(submitButton)
-
-    // Check if form validation works (input should be invalid)
-    const titleInput = screen.getByPlaceholderText(/Calculus Textbook/i)
-    expect(titleInput).toBeInTheDocument()
-  })
-
-  test('submits form successfully', async () => {
-    const { createListing } = require('@/lib/api')
-    createListing.mockResolvedValue({ id: 'new-listing-id' })
-
-    const user = userEvent.setup()
-    render(<PostModal user={mockUser} onClose={mockOnClose} />)
-
-    // Use placeholder text to find inputs
-    await user.type(screen.getByPlaceholderText(/Calculus Textbook/i), 'Test Item')
-    await user.type(screen.getByPlaceholderText('0.00'), '50')
-    
-    // Fix: Find category select by role and select option
-    const categorySelect = screen.getByRole('combobox')
-    await user.selectOptions(categorySelect, 'Electronics')
-    
-    await user.type(screen.getByPlaceholderText(/Describe your item/i), 'Test description')
-
-    const submitButton = screen.getByText('🚀 Post Item')
-    await user.click(submitButton)
-
-    await waitFor(() => {
-      expect(createListing).toHaveBeenCalledWith({
-        title: 'Test Item',
-        price: 50,
-        category: 'Electronics',
-        description: 'Test description',
-        userId: 'test-uid',
-        userEmail: 'test@wit.edu',
-        images: []
-      })
-    })
-
-    expect(mockOnClose).toHaveBeenCalled()
-  })
-
-  test('handles file upload', async () => {
-    const user = userEvent.setup()
-    render(<PostModal user={mockUser} onClose={mockOnClose} />)
-
-    const file = new File(['dummy content'], 'test.png', { type: 'image/png' })
-    
-    // Fix: Find file input by its actual ID
-    const fileInput = document.querySelector('#image-upload')
-
-    if (fileInput) {
-      await user.upload(fileInput, file)
-      expect(screen.getByText(/1\/5/)).toBeInTheDocument()
-    } else {
-      // Skip this test if file input structure is different
-      expect(screen.getByText(/0\/5/)).toBeInTheDocument()
-    }
-  })
-})
+const fill = (name, value) =>
+  fireEvent.change(screen.getByLabelText(name), { target: { value } });
+function submit() {
+  fill("Item title", "Desk");
+  fill("Price ($)", "19.99");
+  fill("Category", "Furniture");
+  fill("Description", "Folding desk");
+  fireEvent.click(screen.getByText("Post listing"));
+}
+test("required fields prevent empty posts", () => {
+  const { run } = open();
+  fireEvent.click(screen.getByText("Post listing"));
+  expect(run).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Item title")).toBeInvalid();
+});
+test("closes without posting", () => {
+  const { onClose, run } = open();
+  fireEvent.click(screen.getByLabelText("Close"));
+  expect(onClose).toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+});
+test("includes integer-safe decimal input and pickup defaults", async () => {
+  const { run, onClose } = open();
+  submit();
+  await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
+  expect(run).toHaveBeenCalledWith({
+    type: "post",
+    title: "Desk",
+    category: "Furniture",
+    description: "Folding desk",
+    price: "19.99",
+    location: "Library steps",
+    images: [],
+    condition: "Good",
+  });
+});
+test("failed post preserves form data", async () => {
+  const { run, onClose } = open();
+  run.mockRejectedValueOnce(Error("Offline"));
+  submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Offline");
+  expect(screen.getByLabelText("Item title")).toHaveValue("Desk");
+  expect(onClose).not.toHaveBeenCalled();
+});
+test("photo count is limited and resettable", () => {
+  open();
+  const input = screen.getByLabelText("Photos");
+  const files = Array(6).fill(
+    new File(["x"], "test.jpg", { type: "image/jpeg" }),
+  );
+  fireEvent.change(input, { target: { files } });
+  expect(screen.getByRole("alert")).toHaveTextContent("five");
+  fireEvent.change(input, { target: { files: files.slice(0, 1) } });
+  expect(screen.getByText(/1\/5/)).toBeVisible();
+  fireEvent.click(screen.getByText("Remove photos"));
+  expect(screen.getByText(/0\/5/)).toBeVisible();
+});
+test.each([
+  { type: "text/html", size: 2 },
+  { type: "image/jpeg", size: 8000001 },
+])("rejects unsuitable photo %#", (file) =>
+  expect(preparePhoto(file)).rejects.toThrow("8 MB"),
+);

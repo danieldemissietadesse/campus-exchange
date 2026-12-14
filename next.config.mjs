@@ -1,9 +1,9 @@
-/** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: 'export',
-  images: {
-    unoptimized: true
-  }
+  output: "export",
+  trailingSlash: true,
+  basePath: process.env.EXCHANGE_BASE_PATH || "",
+  images: { unoptimized: true },
+  devIndicators: false,
+  experimental: { cpus: 2 },
 };
-
 export default nextConfig;

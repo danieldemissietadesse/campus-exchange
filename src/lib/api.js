@@ -1,159 +1,63 @@
 import { getAuth } from "firebase/auth";
-
-export const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001/api";
-
-// Helper to add the Firebase ID token to requests
-async function authHeaders() {
+export const API =
+  (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001").replace(
+    /\/?(?:api\/?)?$/,
+    "",
+  ) + "/api";
+async function headers() {
   const user = getAuth().currentUser;
-  if (!user) return {};
-  const token = await user.getIdToken();
-  return { Authorization: `Bearer ${token}` };
+  if (!user) throw new Error("Sign in again to continue.");
+  return { Authorization: "Bearer " + (await user.getIdToken()) };
 }
-
-// Helper to handle API responses
-async function handleResponse(res, verb, path) {
+async function request(path, options) {
+  const res = await fetch(API + path, options);
   if (!res.ok) {
-    const errorBody = await res.json().catch(() => ({ error: 'Request failed' }));
-    console.error(`${verb} ${path} → ${res.status}`, errorBody);
-    throw new Error(errorBody.error || `Request failed with status ${res.status}`);
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Marketplace unavailable. Try again.");
   }
   return res.json();
 }
-
-// Generic API call functions
 export async function apiGet(path) {
-  const res = await fetch(`${API}${path}`, { headers: await authHeaders() });
-  return handleResponse(res, "GET", path);
+  return request(path, { headers: await headers() });
 }
-
-export async function apiSend(method, path, body, isFormData = false) {
-  const headers = await authHeaders();
-  if (!isFormData) {
-    headers["Content-Type"] = "application/json";
-  }
-
-  const res = await fetch(`${API}${path}`, {
+export async function apiSend(method, path, body, form = false) {
+  const h = await headers();
+  if (!form) h["Content-Type"] = "application/json";
+  return request(path, {
     method,
-    headers,
-    body: isFormData ? body : JSON.stringify(body),
+    headers: h,
+    body: form ? body : JSON.stringify(body),
   });
-  return handleResponse(res, method, path);
 }
-
-/* ==================================================================
- * APPLICATION API HELPERS
- * =================================================================*/
-
-/**
- * LISTINGS
- */
-export async function createListing(listingData) {
-  const hasFiles = listingData.images?.length > 0;
-  if (hasFiles) {
-    const fd = new FormData();
-    Object.entries(listingData).forEach(([k, v]) => {
-      if (k === "images") {
-        v.forEach(file => fd.append("images", file));
-      } else {
-        fd.append(k, v);
-      }
-    });
-    return apiSend("POST", "/listings", fd, true);
+export function createListing(data) {
+  if (!data.images?.some((f) => typeof f !== "string"))
+    return apiSend("POST", "/listings", data);
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(data))
+    if (k === "images") v.forEach((f) => fd.append("images", f));
+    else fd.append(k, v);
+  return apiSend("POST", "/listings", fd, true);
+}
+export async function remote(cmd) {
+  const listing = "/listings/" + encodeURIComponent(cmd.item);
+  switch (cmd.type) {
+    case "post":
+      return createListing(cmd);
+    case "delete":
+      return apiSend("DELETE", listing, {});
+    case "sold":
+      return apiSend("PATCH", listing, { sold: cmd.value });
+    case "save":
+      return apiSend(cmd.value ? "POST" : "DELETE", listing + "/save", {});
+    case "message":
+      return apiSend("POST", "/messages", cmd);
+    case "read":
+      return Promise.all(
+        cmd.ids.map((id) =>
+          apiSend("PATCH", "/messages/" + encodeURIComponent(id) + "/read", {}),
+        ),
+      );
+    default:
+      throw new Error("Unknown request");
   }
-  return apiSend("POST", "/listings", listingData);
-}
-
-export function streamListings(onData) {
-  const es = new EventSource(`${API}/listings/stream`);
-  es.onmessage = (evt) => {
-    try {
-      onData(JSON.parse(evt.data));
-    } catch (err) {
-      console.error("SSE listings parse error:", err);
-    }
-  };
-  es.onerror = (e) => console.warn("Listings SSE error", e);
-  return () => es.close();
-}
-
-
-/**
- * MESSAGING
- */
-export function streamMessages(onNewMessage) {
-  // This function establishes a persistent connection to receive real-time message updates.
-  const setup = async () => {
-    const user = getAuth().currentUser;
-    if (!user) return null;
-    const token = await user.getIdToken();
-
-    // The EventSource URL requires authentication, passed as a query param.
-    // NOTE: In a production environment, ensure your infrastructure (like NGINX)
-    // properly handles and passes Authorization headers for SSE routes.
-    // Using a query parameter is a common fallback.
-    const eventSource = new EventSource(`${API}/messages/stream?auth_token=${token}`);
-
-    eventSource.onmessage = (event) => {
-      try {
-        const messageData = JSON.parse(event.data);
-        // Ignore the initial connection confirmation event
-        if (messageData.type !== 'connection_established') {
-          onNewMessage(messageData);
-        }
-      } catch (error) {
-        console.error("SSE message parse error:", error);
-      }
-    };
-
-    eventSource.onerror = (error) => {
-      console.warn("Messages SSE error. Connection may be retrying.", error);
-      // EventSource will automatically attempt to reconnect.
-    };
-    
-    return eventSource;
-  };
-
-  let eventSourceInstance = null;
-  setup().then(instance => {
-    eventSourceInstance = instance;
-  });
-
-  // Return a cleanup function to close the connection.
-  return () => {
-    if (eventSourceInstance) {
-      eventSourceInstance.close();
-    }
-  };
-}
-
-export async function getMessages() {
-  return apiGet("/messages");
-}
-
-export async function sendMessage(msg) {
-  return apiSend("POST", "/messages", msg);
-}
-
-export async function markMessageAsRead(id) {
-  return apiSend("PATCH", `/messages/${id}/read`, {});
-}
-
-export async function getConversation(listingId, otherUserId) {
-  return apiGet(`/messages/conversations/${listingId}?otherUserId=${otherUserId}`);
-}
-
-export async function deleteListing(id) {
-  return apiSend("DELETE", `/listings/${id}`, {});
-}
-
-export async function saveListing(id) {
-  return apiSend("POST", `/listings/${id}/save`, {});
-}
-
-export async function unsaveListing(id) {
-  return apiSend("DELETE", `/listings/${id}/save`, {});
-}
-
-export async function getSavedListings() {
-  return apiGet("/listings/saved");
 }

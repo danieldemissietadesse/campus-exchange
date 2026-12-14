@@ -1,27 +1,30 @@
 # Configuration
 
-Create a Firebase project for local development. Enable email/password sign-in in Authentication and provision Firestore and Storage. Review the repository's Firestore and Storage rules before applying them to your project.
+## Public demo
 
-## Frontend
+The default export needs no credentials. `npm run build` writes a standalone site to `out/`. The server in `scripts/serve.cjs` serves the export on loopback. To host in a subdirectory, set the same base path at build and preview time.
 
-Copy `.env.example` to `.env.local`. Fill the six `NEXT_PUBLIC_FIREBASE_*` values from the Firebase web app configuration. These values identify the client application; authorization still depends on Firebase rules and authentication.
+```sh
+EXCHANGE_BASE_PATH=/showcase/campus-exchange npm run build
+EXCHANGE_BASE_PATH=/showcase/campus-exchange npm run test:browser
+EXCHANGE_BASE_PATH=/showcase/campus-exchange npm start
+```
 
-`NEXT_PUBLIC_API_URL` is the Express API base URL, normally `http://localhost:5001`. Restart Next.js after changing environment variables. Public variables are included in the frontend build; never put a service-account key in one.
+Run `npm run build` again without the variable for root hosting. Use a dedicated Firebase project ID for your own Hosting deployment. A Hosting-only release publishes the static files. API deployment, database setup and rules changes are separate operations.
 
-## Backend
+## Campus mode
 
-Copy `backend/.env.example` to `backend/.env`. Set the project ID, service-account email, private key, and Storage bucket for the same development project. `FIREBASE_DATABASE_URL` is also passed to Firebase Admin; the application data paths use Firestore.
+Use Node 24.12+ and install dependencies with `npm ci` and `npm --prefix backend ci`. For a fully isolated check, run the [emulator suite](status.md) before configuring a real project.
 
-The private key must be a quoted PEM value with literal `\n` separators. The server expands those separators into newlines. Its current startup code requires `FIREBASE_PRIVATE_KEY` to be present.
+1. Create a development Firebase project with email and password authentication and a Firestore database. Keep all direct client reads and writes denied. Review the versioned index configuration before applying changes to a dedicated project.
+2. Copy `.env.example` to `.env.local` for Next.js. Set `NEXT_PUBLIC_EXCHANGE_MODE=campus` and fill in your Firebase web client settings. The API URL should be the service origin, such as `http://localhost:5001`.
+3. Copy `backend/.env.example` to `backend/.env`. Set `GCLOUD_PROJECT` to the same ID. Configure Application Default Credentials for the server process. Use a service identity scoped to your development resources. Keep credentials out of the checkout and out of all public variables.
+4. Run `npm run dev:both` and open [localhost:3000](http://localhost:3000). The API binds to loopback by default. `GET /api/health` verifies HTTP service availability. The signed-in marketplace checks the database path.
 
-The API defaults to port 5001. `FRONTEND_URL` adds an allowed CORS origin. Local ports 3000 and 3001 are already allowed.
+Campus mode restricts access to verified addresses in the selected campus domain. For other institutions update both the client and API eligibility checks and tests. The sandbox does not register accounts.
 
-## Test environment
+## Local emulator configuration
 
-Frontend Jest tests use mocks. Backend Jest tests and browser scenarios are integration tests: they use the configured Firebase project and may write or delete records. Use a separate disposable test project, never a project containing real user data.
+For manual development, use project ID `demo-campus-exchange` throughout and set the example Firebase client key and app ID to `demo`, with auth domain `localhost`. Set `NEXT_PUBLIC_AUTH_EMULATOR=true` in the frontend and use both `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099` and `FIRESTORE_EMULATOR_HOST=127.0.0.1:18081` in the backend. Start the emulators as described in the test guide. All emulator flags belong only in local testing.
 
-The backend's existing authentication middleware bypasses token authentication outside production when no bearer token is supplied. Keep the development server local. In production mode, the middleware requires a valid Firebase ID token.
-
-## Deployment
-
-The Next.js configuration uses `output: 'export'`; the generated frontend is in `out/`. Firebase Hosting settings are in `firebase.json`. Install the Firebase CLI separately, select your own Firebase project, and provide a reachable API URL before building. The Express server requires its own hosting and environment configuration.
+Public build variables are embedded at compile time. Remove the campus-specific environment file before rebuilding a public demo, or explicitly set `NEXT_PUBLIC_EXCHANGE_MODE=demo`.

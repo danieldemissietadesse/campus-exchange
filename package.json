@@ -1,54 +1,57 @@
 {
   "name": "campus-exchange",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=24.12.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
-    "lint": "next lint",
+    "start": "node scripts/serve.cjs",
+    "lint": "eslint src tests backend --max-warnings=0",
     "test": "jest",
-    "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage",
-    "test:ci": "jest --ci --coverage --watchAll=false",
-    "test:component": "jest src/components/__tests__",
-    "test:pages": "jest src/app/__tests__",
-    "test:api": "jest src/lib/__tests__",
-    "test:unit": "jest --testPathPattern='\\.(test|spec)\\.(js|jsx)$'",
-    "test:frontend": "jest src/",
-    "test:verbose": "jest --verbose",
-    "test:silent": "jest --silent",
-    "test:systems": "start-server-and-test dev:both http://localhost:3000 'playwright test'",
-    "dev:both": "concurrently \"npm run dev\" \"cd backend && npm run dev\"",
-    "test:e2e": "playwright test",
-    "test:all": "npm test && npm run test:systems",
-    "deploy": "npm run build && firebase deploy --only hosting",
-    "deploy:preview": "npm run build && firebase hosting:channel:deploy preview"
+    "test:api": "npm --prefix backend test -- --runInBand",
+    "test:browser": "playwright test",
+    "test:systems": "npm run build && npm run test:browser",
+    "test:all": "npm run lint && npm test -- --runInBand && npm run test:api && npm run test:systems",
+    "dev:both": "concurrently \"npm run dev\" \"npm --prefix backend start\"",
+    "deploy:preview": "npm run build && firebase hosting:channel:deploy preview",
+    "test:campus": "playwright test --config playwright.campus.config.js"
   },
   "dependencies": {
-    "firebase": "^11.9.1",
-    "firebase-admin": "^13.4.0",
-    "next": "15.3.3",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "react-hook-form": "^7.57.0",
-    "react-hot-toast": "^2.5.2"
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource/instrument-serif": "^5.3.1",
+    "firebase": "^13.5.0",
+    "lucide-react": "^1.91.0",
+    "next": "15.5.29",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.53.1",
-    "@tailwindcss/postcss": "^4",
-    "@testing-library/jest-dom": "^6.6.3",
+    "@eslint/eslintrc": "^3.3.1",
+    "@playwright/test": "^1.66.0",
+    "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",
-    "autoprefixer": "^10.4.21",
-    "concurrently": "^9.1.2",
-    "eslint": "^9.31.0",
-    "eslint-config-next": "^15.4.2",
-    "jest": "^30.0.0",
-    "jest-environment-jsdom": "^30.0.0",
-    "playwright": "^1.53.1",
-    "postcss": "^8.5.4",
-    "start-server-and-test": "^2.0.12",
-    "tailwindcss": "^4.1.8"
+    "concurrently": "^9.2.1",
+    "eslint": "^9.39.0",
+    "eslint-config-next": "15.5.29",
+    "jest": "^30.5.2",
+    "jest-environment-jsdom": "^30.5.2",
+    "prettier": "^3.7.0"
+  },
+  "overrides": {
+    "postcss": "8.5.35",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.13"
+    },
+    "glob": {
+      ".": "14.0.6",
+      "minimatch": "11.0.13"
+    },
+    "test-exclude": {
+      "minimatch": "11.0.13"
+    }
   }
 }

@@ -1,89 +1,78 @@
-const request = require('supertest');
-const app     = require('../server');           // pulls the Express app
-
-describe('Listings API', () => {
-  let createdId;
-
-  it('✓ health check', async () => {
-    const res = await request(app).get('/api/health');
-    expect(res.statusCode).toBe(200);
-    expect(res.body.status).toBe('ok');
+const { setup, item } = require("./fixture");
+test("the verified actor owns the listing and records cents", async () => {
+  const { sell, as } = setup();
+  const listing = await sell({
+    ...item,
+    owner: "buyer",
+    status: "sold",
+    seller: "other",
   });
-
-  it('✓ creates a listing (dev-auth bypass)', async () => {
-    const res = await request(app)
-      .post('/api/listings')
-      .field('title', 'Jest demo')
-      .field('description', 'testing')
-      .field('price', 42)
-      .field('category', 'Books');
-
-    expect(res.statusCode).toBe(201);
-    expect(res.body.title).toBe('Jest demo');
-    createdId = res.body.id;
+  expect(listing).toMatchObject({
+    owner: "seller",
+    seller: "seller",
+    cents: 2599,
+    status: "available",
   });
-
-  it('✓ search finds the listing', async () => {
-    const res = await request(app)
-      .get('/api/listings')
-      .query({ q: 'jest', pageSize: 5 });
-
-    const titles = res.body.listings.map(l => l.title.toLowerCase());
-    expect(titles).toContain('jest demo');
+  await as("buyer", "get", "/listings").expect(200, [listing]);
+});
+test.each([
+  {},
+  { ...item, title: " " },
+  { ...item, price: "not a number" },
+  { ...item, price: 0.123 },
+  { ...item, category: "Invalid" },
+  { ...item, images: ["https://example.com"] },
+])("rejects invalid listing %#", (data) =>
+  setup().as("buyer", "post", "/listings").send(data).expect(400),
+);
+test("supports uploads with an encoded size budget", async () => {
+  const { body } = await setup()
+    .as("seller", "post", "/listings")
+    .field(item)
+    .attach(
+      "images",
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+      "photo.png",
+    )
+    .expect(201);
+  expect(body.images[0]).toMatch(/^data:image\/png;base64,/);
+});
+test("rejects oversize multipart files", () =>
+  setup()
+    .as("seller", "post", "/listings")
+    .field(item)
+    .attach("images", Buffer.alloc(530000), "photo.png")
+    .expect(413));
+test("saves are private and idempotent under duplicate requests", async () => {
+  const { sell, as, snapshot } = setup();
+  const { id } = await sell();
+  const url = "/listings/" + id + "/save";
+  await Promise.all([1, 2].map(() => as("buyer", "post", url).expect(200)));
+  expect((await snapshot("seller")).saved).toEqual([]);
+  expect((await snapshot("buyer")).saved).toEqual([id]);
+  await as("buyer", "delete", url).expect(200);
+  expect((await snapshot("buyer")).saved).toEqual([]);
+});
+test("only seller can sell, relist or withdraw", async () => {
+  const { sell, as, snapshot } = setup();
+  const { id } = await sell();
+  const url = "/listings/" + id;
+  await as("buyer", "post", url + "/save").expect(200);
+  await as("buyer", "delete", url).expect(403);
+  await as("buyer", "patch", url).send({ sold: true }).expect(403);
+  await as("seller", "patch", url).send({ sold: "false" }).expect(400);
+  await as("seller", "patch", url).send({ sold: true }).expect(200);
+  expect((await snapshot("buyer")).items[0].status).toBe("sold");
+  await as("seller", "patch", url).send({ sold: false }).expect(200);
+  expect((await snapshot("buyer")).items[0].status).toBe("available");
+  await as("seller", "delete", url).expect(200);
+  expect(await snapshot("buyer")).toEqual({
+    items: [],
+    saved: [],
+    messages: [],
   });
-
-  it('✓ saves a listing', async () => {
-    const res = await request(app)
-      .post(`/api/listings/${createdId}/save`);
-
-    expect(res.statusCode).toBe(200);
-    expect(res.body.message).toBe('Listing saved successfully');
-  });
-
-  it('✓ fetches saved listings', async () => {
-    const res = await request(app)
-      .get('/api/listings/saved');
-
-    expect(res.statusCode).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
-    
-    // Check if our saved listing is in the response
-    const savedTitles = res.body.map(l => l.title.toLowerCase());
-    expect(savedTitles).toContain('jest demo');
-  });
-
-  it('✓ unsaves a listing', async () => {
-    const res = await request(app)
-      .delete(`/api/listings/${createdId}/save`);
-
-    expect(res.statusCode).toBe(200);
-    expect(res.body.message).toBe('Listing unsaved successfully');
-  });
-
-  it('✓ prevents duplicate saves', async () => {
-    // Save first
-    await request(app).post(`/api/listings/${createdId}/save`);
-    
-    // Try to save again
-    const res = await request(app)
-      .post(`/api/listings/${createdId}/save`);
-
-    expect(res.statusCode).toBe(400);
-    expect(res.body.error).toBe('Listing already saved');
-  });
-
-  it('✓ handles saving non-existent listing', async () => {
-    const res = await request(app)
-      .post('/api/listings/nonexistent/save');
-
-    expect(res.statusCode).toBe(404);
-    expect(res.body.error).toBe('Listing not found');
-  });
-
-  afterAll(async () => {
-    // optional: clean up test doc if DELETE exists
-    if (createdId) {
-      await request(app).delete(`/api/listings/${createdId}`).catch(() => {});
-    }
-  });
+  await as("buyer", "post", url + "/save").expect(404);
 });

@@ -1,41 +1,25 @@
-// src/app/firebaseConfig.js
-import { initializeApp } from 'firebase/app';
-import { getAuth, setPersistence, browserSessionPersistence } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
-
-const firebaseConfig = {
+import { getApps, initializeApp } from "firebase/app";
+import {
+  getAuth,
+  connectAuthEmulator,
+  setPersistence,
+  browserSessionPersistence,
+} from "firebase/auth";
+const config = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
-
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
-
-// Initialize Firebase Auth
-export const auth = getAuth(app);
-
-// Set persistence to session-based (each tab maintains its own session)
-// This prevents authentication state from being shared across tabs
-// Note: We'll set this in the component after auth is ready
-export const initAuthPersistence = async () => {
-  try {
-    await setPersistence(auth, browserSessionPersistence);
-    console.log('Auth persistence set to session-based');
-  } catch (error) {
-    console.error('Error setting auth persistence:', error);
-  }
-};
-
-// Initialize Firestore
-export const db = getFirestore(app);
-
-// Initialize Storage
-export const storage = getStorage(app);
-
-export default app;
-
+export async function init() {
+  if (Object.values(config).some((v) => !v))
+    throw new Error("Missing Firebase client configuration.");
+  const first = !getApps().length;
+  const auth = getAuth(first ? initializeApp(config) : getApps()[0]);
+  if (first && process.env.NEXT_PUBLIC_AUTH_EMULATOR === "true")
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", {
+      disableWarnings: true,
+    });
+  await setPersistence(auth, browserSessionPersistence);
+  return auth;
+}
